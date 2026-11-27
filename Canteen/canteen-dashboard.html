@@ -438,22 +438,6 @@
           <div class="profile-col">
 
             <div class="dash-panel">
-              <div class="dash-panel-head"><h2>Canteen Banner</h2></div>
-
-              <div class="profile-banner" id="profile-banner">
-                <svg><use href="#i-image"></use></svg>
-              </div>
-
-              <input type="file" id="profile-banner-file" accept="image/png, image/jpeg" style="display:none" onchange="handleBannerUpload(event)">
-              <button type="button" class="btn-outline-sm btn-block" onclick="document.getElementById('profile-banner-file').click()">
-                <svg><use href="#i-camera"></use></svg> Change Banner
-              </button>
-              <button type="button" class="btn-outline-sm btn-block btn-danger" id="banner-remove-btn" onclick="removeBanner()" style="display:none">
-                <svg><use href="#i-trash"></use></svg> Remove Banner
-              </button>
-            </div>
-
-            <div class="dash-panel">
               <div class="dash-panel-head"><h2>Operating Hours</h2></div>
 
               <div class="hours-list" id="hours-list">
@@ -517,7 +501,7 @@
                 type="button"
                 class="logout-confirm-btn"
                 onclick="confirmCanteenLogout()">
-                Yes, Logout
+                Yes
             </button>
         </div>
 

@@ -730,13 +730,16 @@ button { cursor: pointer; }
 .dash-panel > .btn-view-details.btn-full { margin-top: 16px; }
 
 /* My Suggestions */
-.my-sugg-list { display: flex; flex-direction: column; }
-.my-sugg { padding: 12px 0; border-bottom: 1px solid var(--border); }
-.my-sugg:first-child { padding-top: 0; }
-.my-sugg:last-child { border-bottom: none; padding-bottom: 0; }
+.my-sugg-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.my-sugg {
+  display: flex; flex-direction: column; justify-content: space-between; gap: 12px;
+  padding: 16px; background: var(--dash-card);
+  border: 1px solid var(--border); border-radius: 14px;
+}
 .my-sugg-msg { font-size: 13.5px; font-weight: 600; line-height: 1.45; word-break: break-word; }
 .my-sugg-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; color: var(--gray); font-size: 11.5px; }
 .my-sugg-meta span:first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.my-sugg-meta { margin-top: 0; }
 .order-badge.accepted { background: rgba(34, 197, 94, 0.16); color: var(--green-dark); }
 .order-badge.rejected { background: rgba(248, 113, 113, 0.16); color: var(--red); }
 .order-badge.reviewed { background: rgba(96, 165, 250, 0.16); color: var(--tone-blue); }
@@ -1137,3 +1140,149 @@ body[data-theme="light"] .theme-toggle .icon-sun { display: block; color: var(--
 body[data-theme="light"] .theme-toggle .icon-moon { display: none; }
 .dash-topbar-right { display: flex; align-items: center; gap: 12px; }
 body[data-theme="light"] .overlay { background: rgba(16, 38, 26, 0.35); }
+
+
+/* Dashboard now uses the full width: stretch canteen and popular cards to fill the row */
+#canteens-grid { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+#popular-grid { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+
+
+/* Suggestions page: the Share button sits in the panel header */
+.dash-panel-head .btn-view-details { flex-shrink: 0; min-height: 40px; padding: 0 16px; font-size: 13px; }
+@media (max-width: 560px) { .dash-panel-head { flex-wrap: wrap; } }
+
+/* ============================================================
+   LOGOUT CONFIRMATION MODAL
+   Same design as the Canteen dashboard (Dashboard.css section 14),
+   using the student green accent.
+   ============================================================ */
+
+.logout-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(6, 12, 8, 0.65);
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.2s ease, visibility 0.2s ease;
+}
+body[data-theme="light"] .logout-modal-overlay { background: rgba(16, 38, 26, 0.35); }
+
+.logout-modal-overlay.show {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.logout-modal-card {
+  width: min(420px, 100%);
+  padding: 32px;
+  background: var(--dash-pop);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  text-align: center;
+  box-shadow: 0 30px 70px rgba(0, 0, 0, 0.5);
+  transform: translateY(14px) scale(0.97);
+  transition: transform 0.22s ease;
+}
+body[data-theme="light"] .logout-modal-card { box-shadow: 0 20px 50px rgba(16, 38, 26, 0.18); }
+
+.logout-modal-overlay.show .logout-modal-card { transform: translateY(0) scale(1); }
+
+.logout-modal-icon {
+  width: 60px;
+  height: 60px;
+  margin: 0 auto 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(34, 197, 94, 0.16);
+  color: var(--green-dark);
+}
+.logout-modal-icon svg { width: 28px; height: 28px; stroke: currentColor; }
+
+.logout-modal-card h2 {
+  margin: 0 0 9px;
+  color: var(--ink);
+  font-size: 21px;
+  font-weight: 800;
+}
+
+.logout-modal-card p {
+  max-width: 320px;
+  margin: 0 auto 26px;
+  color: var(--gray);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.logout-modal-actions { display: flex; gap: 10px; }
+
+.logout-cancel-btn,
+.logout-confirm-btn {
+  flex: 1;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease,
+              transform 0.15s ease, box-shadow 0.2s ease;
+}
+
+.logout-cancel-btn {
+  background: var(--dash-input-bg);
+  border: 1.5px solid var(--border);
+  color: var(--ink);
+}
+.logout-cancel-btn:hover {
+  background: rgba(var(--ov), 0.08);
+  border-color: rgba(var(--ov), 0.24);
+}
+
+.logout-confirm-btn {
+  background: var(--green);
+  border: 1.5px solid var(--green);
+  color: #fff;
+}
+.logout-confirm-btn:hover {
+  background: #16a34a;
+  border-color: #16a34a;
+  box-shadow: 0 8px 20px rgba(34, 197, 94, 0.3);
+}
+.logout-confirm-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+.logout-cancel-btn:active,
+.logout-confirm-btn:active { transform: scale(0.97); }
+
+.logout-cancel-btn:focus-visible,
+.logout-confirm-btn:focus-visible {
+  outline: 3px solid rgba(34, 197, 94, 0.35);
+  outline-offset: 2px;
+}
+
+@media (max-width: 560px) {
+  .logout-modal-card { padding: 26px 20px; }
+  .logout-modal-actions { flex-direction: column-reverse; }
+  .logout-cancel-btn,
+  .logout-confirm-btn { width: 100%; }
+}
+
+/* Canteens page: canteen picker chips with an open/closed dot */
+.canteen-picker { margin-bottom: 0; }
+.chip-dot { display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--green-dark); }
+.chip-dot.closed { background: var(--red); }
+
+/* Back link (Canteens page): on its own line above the page header */
+.back-link { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 16px; font-size: 14px; }
+.back-link .ic { width: 16px; height: 16px; }

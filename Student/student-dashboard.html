@@ -94,7 +94,7 @@
     <div class="dash-topbar">
       <div class="topbar-greet">
         <h1 class="dash-greet" id="dash-greet"><span class="greet-small">Good Morning,</span><span class="greet-name">Student!</span></h1>
-        <div class="dash-topbar-sub" id="dash-sub">Good food fuels great days! 🎉</div>
+        <div class="dash-topbar-sub" id="dash-sub">Good food fuels great days!</div>
       </div>
 
       <div class="menu-search dash-search">
@@ -116,7 +116,7 @@
       <!-- ============ DASHBOARD VIEW ============ -->
     <div id="dashboard-view" class="dash-view active">
 
-      <div class="dash-grid">
+      <div class="dash-grid dash-grid-single">
 
         <!-- ===== LEFT / MAIN COLUMN ===== -->
         <div class="dash-col dash-col-main">
@@ -131,14 +131,12 @@
           <section class="dash-panel">
             <div class="dash-panel-head">
               <h2>Available Canteens</h2>
-              <a href="#" class="view-all" onclick="showView('suggestions-view', document.querySelector('[data-view=suggestions-view]')); return false;">View All</a>
+              <a href="#" class="view-all" onclick="openCanteens(); return false;">View All</a>
             </div>
             <div class="canteen-row" id="canteens-grid">
               <p class="empty-note">Loading canteens...</p>
             </div>
           </section>
-
-          <div class="bottom-row">
 
             <section class="dash-panel">
               <div class="dash-panel-head">
@@ -150,50 +148,43 @@
               </div>
             </section>
 
-            <section class="dash-panel">
-              <div class="dash-panel-head">
-                <h2>Your Current Order</h2>
-                <a href="#" class="view-all" onclick="showView('orders-view', document.querySelector('[data-view=orders-view]')); return false;">View All</a>
-              </div>
-              <div id="current-order-box">
-                <p class="empty-note">You have no ongoing orders.</p>
-              </div>
-            </section>
-
-          </div>
         </div>
 
-        <!-- ===== RIGHT COLUMN ===== -->
-        <div class="dash-col dash-col-side">
+      </div>
+    </div>
+
+    <!-- ============ CANTEENS VIEW (pick a canteen, see its menu) ============ -->
+    <div id="canteens-view" class="dash-view">
+
+      <a href="#" class="view-all back-link" onclick="goTo('dashboard-view'); window.scrollTo(0, 0); return false;" aria-label="Back to Dashboard"><svg class="ic"><use href="#i-arrow-left"/></svg>Back</a>
+
+      <div class="page-head">
+        <span class="page-head-icon"><svg class="ic"><use href="#i-store"/></svg></span>
+        <div>
+          <h2 class="page-title">Canteens</h2>
+          <p class="page-sub">Choose a canteen to see what's on its menu.</p>
+        </div>
+      </div>
+
+      <div class="dash-grid dash-grid-single">
+        <div class="dash-col dash-col-main">
 
           <section class="dash-panel">
-            <div class="dash-panel-head">
-              <h2>Notifications</h2>
-              <a href="#" class="view-all" onclick="showView('notifications-view', document.querySelector('[data-view=notifications-view]')); return false;">View All</a>
+            <div class="dash-panel-head"><h2>Choose a Canteen</h2></div>
+            <div class="chip-row canteen-picker" id="canteen-picker">
+              <p class="empty-note">Loading canteens...</p>
             </div>
-            <ul class="notif-list" id="notif-preview-list">
-              <li class="empty-note">No notifications yet.</li>
-            </ul>
           </section>
 
           <section class="dash-panel">
             <div class="dash-panel-head">
-              <h2>Quick Actions</h2>
+              <div>
+                <h2 id="menu-title">All Foods</h2>
+                <p class="panel-sub" id="menu-sub"></p>
+              </div>
             </div>
-            <div class="quick-grid">
-              <a href="#" class="quick-btn" onclick="showView('cart-view', document.querySelector('[data-view=cart-view]')); return false;"><svg class="ic qa-ic"><use href="#i-cart"/></svg><span>View Cart</span></a>
-              <a href="#" class="quick-btn" onclick="showView('orders-view', document.querySelector('[data-view=orders-view]')); return false;"><svg class="ic qa-ic"><use href="#i-box"/></svg><span>Track Orders</span></a>
-              <a href="#" class="quick-btn" onclick="showView('orders-view', document.querySelector('[data-view=orders-view]')); return false;"><svg class="ic qa-ic"><use href="#i-list"/></svg><span>My Orders</span></a>
-              <a href="#" class="quick-btn" onclick="showView('favorites-view', document.querySelector('[data-view=favorites-view]')); return false;"><svg class="ic qa-ic"><use href="#i-heart"/></svg><span>Favorites</span></a>
-            </div>
-          </section>
-
-          <section class="dash-panel">
-            <div class="dash-panel-head">
-              <h2>Suggestions</h2>
-              <a href="#" class="view-all" onclick="showView('suggestions-view', document.querySelector('[data-view=suggestions-view]')); return false;">View All</a>
-            </div>
-            <div class="sugg-list" id="suggest-list">
+            <div class="chip-row" id="menu-category-chips"></div>
+            <div class="food-row" id="menu-grid">
               <p class="empty-note">Loading...</p>
             </div>
           </section>
@@ -213,70 +204,32 @@
         </div>
       </div>
 
-      <div class="dash-grid">
+      <div class="dash-grid dash-grid-single">
 
         <!-- ===== MAIN COLUMN ===== -->
         <div class="dash-col dash-col-main">
 
           <section class="dash-panel">
             <div class="dash-panel-head">
-              <h2>Recommended For You</h2>
-              <span class="filter-note" id="canteen-filter-note"></span>
-            </div>
-            <div class="chip-row" id="category-chips"></div>
-            <div class="food-row" id="suggestions-grid">
-              <p class="empty-note">Loading...</p>
-            </div>
-          </section>
-
-          <section class="dash-panel">
-            <div class="dash-panel-head">
               <div>
-                <h2>Popular Foods</h2>
-                <p class="panel-sub">Top picks across all canteens</p>
+                <h2>My Suggestions</h2>
+                <p class="panel-sub">Ideas you sent to canteens and their status</p>
               </div>
+              <button type="button" class="btn-view-details" onclick="openSuggestionModal()">
+                <svg class="ic"><use href="#i-send"/></svg>Share Your Suggestion
+              </button>
             </div>
-            <div class="food-row" id="suggest-popular-grid">
-              <p class="empty-note">Loading...</p>
-            </div>
-          </section>
-
-          <section class="dash-panel">
-            <div class="dash-panel-head">
-              <div>
-                <h2>Based on Your Preferences</h2>
-                <p class="panel-sub">Foods that match your favorites and past orders</p>
-              </div>
-            </div>
-            <div class="food-row" id="suggest-pref-grid">
-              <p class="empty-note">Loading...</p>
-            </div>
-          </section>
-
-          <section class="dash-panel">
-            <div class="dash-panel-head"><h2>All Canteens</h2></div>
-            <div class="canteen-row" id="suggestions-canteens-grid">
-              <p class="empty-note">Loading...</p>
-            </div>
-          </section>
-        </div>
-
-        <!-- ===== SIDE COLUMN ===== -->
-        <div class="dash-col dash-col-side">
-
-          <section class="dash-panel">
-            <div class="dash-panel-head"><h2>My Suggestions</h2></div>
             <div class="my-sugg-list" id="my-suggestions-list">
               <p class="empty-note">You have not sent any suggestions yet.</p>
             </div>
-            <button class="btn-view-details btn-full" onclick="openSuggestionModal()">
-              <svg class="ic"><use href="#i-send"/></svg>Share Your Suggestion
-            </button>
           </section>
 
           <section class="dash-panel">
-            <div class="dash-panel-head"><h2>Top Canteens</h2></div>
-            <div class="top-canteen-list" id="top-canteens-list">
+            <div class="dash-panel-head">
+              <h2>All Foods</h2>
+            </div>
+            <div class="chip-row" id="category-chips"></div>
+            <div class="food-row" id="suggestions-grid">
               <p class="empty-note">Loading...</p>
             </div>
           </section>
@@ -303,7 +256,7 @@
             <div id="cart-list"><p class="empty-note">Your cart is empty.</p></div>
             <div class="cart-foot">
               <button type="button" class="btn-outline btn-sm danger" id="cart-clear-btn" onclick="clearCart()" hidden><svg class="ic"><use href="#i-trash"/></svg>Clear Cart</button>
-              <a href="#" class="view-all" onclick="showView('suggestions-view', document.querySelector('[data-view=suggestions-view]')); return false;"><svg class="ic"><use href="#i-arrow-left"/></svg>Continue Shopping</a>
+              <a href="#" class="view-all" onclick="openCanteens(); return false;"><svg class="ic"><use href="#i-arrow-left"/></svg>Continue Shopping</a>
             </div>
           </section>
         </div>
@@ -430,27 +383,6 @@
           </section>
 
           <section class="dash-panel">
-            <div class="dash-panel-head"><h2>Quick Actions</h2></div>
-            <div class="stack-cards">
-              <button type="button" class="info-card link" onclick="goTo('orders-view')">
-                <span class="info-icon"><svg class="ic"><use href="#i-box"/></svg></span>
-                <span class="info-text"><strong>View My Orders</strong></span>
-                <svg class="ic info-chev"><use href="#i-chev-right"/></svg>
-              </button>
-              <button type="button" class="info-card link" onclick="goTo('dashboard-view')">
-                <span class="info-icon"><svg class="ic"><use href="#i-store"/></svg></span>
-                <span class="info-text"><strong>Go to Canteens</strong></span>
-                <svg class="ic info-chev"><use href="#i-chev-right"/></svg>
-              </button>
-              <button type="button" class="info-card link" onclick="goTo('suggestions-view')">
-                <span class="info-icon"><svg class="ic"><use href="#i-bulb"/></svg></span>
-                <span class="info-text"><strong>View Suggestions</strong></span>
-                <svg class="ic info-chev"><use href="#i-chev-right"/></svg>
-              </button>
-            </div>
-          </section>
-
-          <section class="dash-panel">
             <div class="info-card notif-status">
               <span class="info-icon"><svg class="ic"><use href="#i-check-circle"/></svg></span>
               <span class="info-text"><strong id="notif-status-title">You're all caught up!</strong><small id="notif-status-sub">No new notifications at the moment.</small></span>
@@ -489,7 +421,6 @@
                 <span class="ord-pill tone-current">Student</span>
               </div>
             </div>
-            <button type="button" class="btn-outline btn-sm profile-edit-btn" onclick="openProfileModal()"><svg class="ic"><use href="#i-edit"/></svg>Edit Profile</button>
           </section>
 
           <section class="dash-panel">
@@ -644,16 +575,6 @@
               <button type="button" class="info-card link" onclick="sendPasswordReset()">
                 <span class="info-icon"><svg class="ic"><use href="#i-lock"/></svg></span>
                 <span class="info-text"><strong>Change Password</strong><small>We'll email you a reset link</small></span>
-                <svg class="ic info-chev"><use href="#i-chev-right"/></svg>
-              </button>
-              <button type="button" class="info-card link" onclick="goTo('profile-view')">
-                <span class="info-icon"><svg class="ic"><use href="#i-user"/></svg></span>
-                <span class="info-text"><strong>Edit Profile</strong><small>Name, course, ID, contact</small></span>
-                <svg class="ic info-chev"><use href="#i-chev-right"/></svg>
-              </button>
-              <button type="button" class="info-card link" onclick="goTo('help-view')">
-                <span class="info-icon"><svg class="ic"><use href="#i-help"/></svg></span>
-                <span class="info-text"><strong>Help / Support</strong><small>FAQs and contact</small></span>
                 <svg class="ic info-chev"><use href="#i-chev-right"/></svg>
               </button>
             </div>
@@ -830,6 +751,42 @@
     <p class="modal-desc" id="order-modal-status"></p>
     <button class="btn-view-details cancel" id="order-modal-cancel-btn" onclick="cancelOrderFromModal()">Cancel Order</button>
   </div>
+</div>
+
+<!-- ============ LOGOUT CONFIRMATION MODAL ============ -->
+<div id="logoutModal" class="logout-modal-overlay" onclick="if(event.target===this) closeLogoutModal()">
+    <div class="logout-modal-card" role="dialog" aria-modal="true" aria-labelledby="logout-modal-title">
+
+        <div class="logout-modal-icon">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true">
+                <use href="#i-logout"></use>
+            </svg>
+        </div>
+
+        <h2 id="logout-modal-title">Confirm Logout</h2>
+
+        <p>
+            Are you sure you want to log out of your student account?
+        </p>
+
+        <div class="logout-modal-actions">
+            <button
+                type="button"
+                class="logout-cancel-btn"
+                onclick="closeLogoutModal()">
+                Cancel
+            </button>
+
+            <button
+                type="button"
+                class="logout-confirm-btn"
+                id="logout-confirm-btn"
+                onclick="confirmLogout()">
+                Yes
+            </button>
+        </div>
+
+    </div>
 </div>
 
 <!-- ============ SHARE SUGGESTION MODAL (Create) ============ -->

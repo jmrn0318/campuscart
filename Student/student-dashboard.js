@@ -38,12 +38,15 @@ let notifications = [];  // students/{uid}/notifications/*
 let mySuggestions = [];  // suggestions where studentId == uid
 
 let searchQuery = '';
-let activeCanteenFilter = null;
-let activeCategory = 'all';
+let activeCategory = 'all';        // category chip on the Suggestions page
+let selectedCanteenId = null;      // Canteens page: null = all canteens
+let menuCategory = 'all';          // category chip on the Canteens page
 let unsubList = [];
 
 let foodModalItem = null;
 let foodModalQty = 1;
+let menuItemsLoaded = false;          // true once the live menu has been received
+const LOW_STOCK_NOTE = 5;             // show "Only N left" at or below this
 let orderModalId = null;
 
 const ACTIVE_STATUSES = ['pending', 'confirmed', 'preparing', 'ready'];
@@ -133,6 +136,7 @@ function startListeners(uid) {
   unsubList.push(
     db.collection('menuItems').where('available', '==', true).onSnapshot(snap => {
       menuItems = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      menuItemsLoaded = true;
       renderDashboard();
       renderCart();
       renderOrders();
@@ -201,12 +205,8 @@ function showView(viewId, navEl) {
   document.querySelectorAll('.side-link[data-view]').forEach(n => n.classList.remove('active'));
   if (navEl) navEl.classList.add('active');
 
-  if (viewId !== 'suggestions-view') {
-    activeCanteenFilter = null;
-  }
-
   // the top search bar only stays on the Dashboard and Favorites pages
-  const noTopSearch = ['suggestions-view', 'cart-view', 'orders-view', 'notifications-view', 'profile-view', 'settings-view', 'help-view'];
+  const noTopSearch = ['canteens-view', 'suggestions-view', 'cart-view', 'orders-view', 'notifications-view', 'profile-view', 'settings-view', 'help-view'];
   const topSearch = document.querySelector('.dash-search');
   if (topSearch) topSearch.classList.toggle('is-hidden', noTopSearch.includes(viewId));
 }
@@ -335,11 +335,11 @@ function renderDashboard() {
 
   updateSideBadge('cart-badge', cartQty);
 
-  // ---- canteens grid (dashboard: first 4, suggestions view: all) ----
+  // ---- canteens grid (Dashboard: first 4) ----
   renderCanteenGrid('canteens-grid', canteens.filter(c => matchesSearch(c.name)).slice(0, 4));
-  renderCanteenGrid('suggestions-canteens-grid', canteens);
 
-  // ---- foods (Suggestions page) ----
+  // ---- Canteens page + foods (Suggestions page) ----
+  renderCanteensPage();
   renderSuggestionsPage();
 
   // Popular Foods = top 4 (by sold/orderCount if the field exists, otherwise menu order)
@@ -349,13 +349,6 @@ function renderDashboard() {
     .slice(0, 4);
   renderPopularFoods(popular);
 
-  // Suggestions (right column) = 3 items that aren't already in Popular Foods
-  const popularIds = new Set(popular.map(i => i.id));
-  const others = dashFoods.filter(i => !popularIds.has(i.id));
-  renderSuggestList([...others, ...popular].slice(0, 3));
-
-  // ---- current order box ----
-  renderCurrentOrder();
 
   // ---- profile page: recent activity ----
   renderProfileActivity();
@@ -386,62 +379,6 @@ function renderPopularFoods(list) {
       <div class="popular-tag">${icon('flame', 'ic-fill')}${POPULAR_TAGS[idx % POPULAR_TAGS.length]}</div>
     </article>
   `).join('');
-}
-
-function renderSuggestList(list) {
-  const el = document.getElementById('suggest-list');
-  if (!el) return;
-
-  if (list.length === 0) {
-    el.innerHTML = '<p class="empty-note">No suggestions yet.</p>';
-    return;
-  }
-
-  el.innerHTML = list.map(i => {
-    const canteen = canteenById(i.canteenId);
-    return `
-      <div class="sugg-item" onclick="openFoodModal('${i.id}')">
-        <div ${foodThumbAttrs(i.imageUrl, i.id, 'sugg-thumb')}></div>
-        <div class="sugg-info">
-          <div class="sugg-name">${escapeHtml(i.name)}</div>
-          <div class="sugg-canteen">${escapeHtml(canteen ? canteen.name : 'Canteen')}</div>
-          <div class="sugg-price">${pesosShort(i.price)}</div>
-        </div>
-        ${icon('chev-right', 'sugg-chev')}
-      </div>`;
-  }).join('');
-}
-
-function renderCurrentOrder() {
-  const box = document.getElementById('current-order-box');
-  if (!box) return;
-
-  const current = orders.find(o => ACTIVE_STATUSES.includes(o.status));
-
-  if (!current) {
-    box.innerHTML = '<p class="empty-note">You have no ongoing orders.</p>';
-    return;
-  }
-
-  const eta = Number(current.etaMinutes || current.estimatedMinutes || 0);
-  const items = current.items || [];
-
-  box.innerHTML = `
-    <div class="cur-order">
-      <div class="cur-top">
-        <div>
-          <div class="cur-code">Order #${orderCode(current.id)}</div>
-          <div class="cur-canteen">${icon('store')}<span>${escapeHtml(current.canteenName)}</span><span class="order-badge ${current.status}">${escapeHtml(current.status)}</span></div>
-        </div>
-        ${eta ? `<div class="cur-eta">Est. Time<div>${icon('clock')}${eta} min</div></div>` : ''}
-      </div>
-      <div class="cur-items">
-        ${items.slice(0, 3).map(i => `<div class="cur-line"><span>${i.qty}x ${escapeHtml(i.name)}</span><span>${pesosShort(i.price * i.qty)}</span></div>`).join('')}
-        ${items.length > 3 ? `<div class="cur-line"><span>+${items.length - 3} more item(s)</span><span></span></div>` : ''}
-      </div>
-      <div class="cur-total"><span>Total</span><span>${pesosShort(current.total)}</span></div>
-      <button class="btn-outline" onclick="openOrderModal('${current.id}')">View Details ${icon('arrow')}</button>
-    </div>`;
 }
 
 function renderCanteenGrid(containerId, list) {
@@ -483,10 +420,83 @@ function renderCanteenGrid(containerId, list) {
   }).join('');
 }
 
+// Opens the Canteens page with one canteen already selected ("View Menu" buttons).
 function viewCanteenMenu(canteenId) {
-  activeCanteenFilter = canteenId;
-  showView('suggestions-view', document.querySelector('[data-view=suggestions-view]'));
-  renderDashboard();
+  selectedCanteenId = canteenId || null;
+  menuCategory = 'all';
+  goToCanteensPage();
+}
+
+// Opens the Canteens page showing every canteen's foods (Dashboard "View All").
+function openCanteens() {
+  selectedCanteenId = null;
+  menuCategory = 'all';
+  goToCanteensPage();
+}
+
+function goToCanteensPage() {
+  // the Canteens page belongs to the Dashboard, so the Dashboard stays highlighted in the sidebar
+  showView('canteens-view', document.querySelector('[data-view=dashboard-view]'));
+  renderCanteensPage();
+  window.scrollTo(0, 0);
+}
+
+// Picking a canteen from the chips on the Canteens page.
+function selectCanteen(canteenId) {
+  selectedCanteenId = canteenId || null;
+  menuCategory = 'all';
+  renderCanteensPage();
+}
+
+function setMenuCategory(cat) {
+  menuCategory = cat || 'all';
+  renderCanteensPage();
+}
+
+function renderCanteensPage() {
+  const pickerEl = document.getElementById('canteen-picker');
+  if (!pickerEl) return;
+
+  // a canteen that no longer exists falls back to "All"
+  if (selectedCanteenId && !canteenById(selectedCanteenId)) selectedCanteenId = null;
+
+  // ---- canteen picker ----
+  const chip = (id, label, open) => {
+    const active = (selectedCanteenId || '') === id;
+    const dot = id ? `<span class="chip-dot ${open ? 'open' : 'closed'}"></span>` : '';
+    return `<button type="button" class="chip ${active ? 'active' : ''}" onclick="selectCanteen(this.dataset.id)" data-id="${escapeHtml(id)}">${dot}${escapeHtml(label)}</button>`;
+  };
+  pickerEl.innerHTML = canteens.length
+    ? chip('', 'All Canteens') + canteens.map(c => chip(c.id, c.name || 'Canteen', c.status === 'open')).join('')
+    : '<p class="empty-note">No canteens yet.</p>';
+
+  // ---- title / sub ----
+  const sel = selectedCanteenId ? canteenById(selectedCanteenId) : null;
+  const titleEl = document.getElementById('menu-title');
+  const subEl = document.getElementById('menu-sub');
+  if (titleEl) titleEl.textContent = sel ? `${sel.name || 'Canteen'} Menu` : 'All Foods';
+  if (subEl) subEl.textContent = sel
+    ? (sel.status === 'open' ? 'Open now' : 'Closed right now. Items can\'t be added until it opens.')
+    : 'Foods from every canteen';
+
+  // ---- category chips (only categories that exist in the chosen canteen) ----
+  let list = menuItems.slice();
+  if (sel) list = list.filter(i => i.canteenId === sel.id);
+
+  const cats = [...new Set(list.map(itemCategory).filter(Boolean))].sort();
+  if (menuCategory !== 'all' && !cats.includes(menuCategory)) menuCategory = 'all';
+
+  const chipsEl = document.getElementById('menu-category-chips');
+  if (chipsEl) {
+    const catChip = (value, label) =>
+      `<button type="button" class="chip ${menuCategory === value ? 'active' : ''}" onclick="setMenuCategory(this.dataset.cat)" data-cat="${escapeHtml(value)}">${escapeHtml(label)}</button>`;
+    chipsEl.innerHTML = cats.length ? catChip('all', 'All') + cats.map(x => catChip(x, x)).join('') : '';
+    chipsEl.style.display = cats.length ? 'flex' : 'none';
+  }
+
+  // ---- foods ----
+  if (menuCategory !== 'all') list = list.filter(i => itemCategory(i) === menuCategory);
+  renderFoodGrid('menu-grid', list);
 }
 
 function renderFoodGrid(containerId, list) {
@@ -511,7 +521,7 @@ function buildFoodCardHtml(item) {
   return `
     <article class="food-card">
       <div ${foodThumbAttrs(item.imageUrl, item.id, 'food-thumb')} onclick="openFoodModal('${item.id}')"></div>
-      <div class="food-canteen-tag">${escapeHtml(canteen ? canteen.name : 'Canteen')}</div>
+      <div class="food-canteen-tag">${escapeHtml(canteen ? canteen.name : 'Canteen')}${(!outOfStock && Number(item.stock || 0) <= LOW_STOCK_NOTE) ? ` • Only ${Number(item.stock || 0)} left` : ''}</div>
       <div class="food-name" onclick="openFoodModal('${item.id}')">${escapeHtml(item.name)}</div>
       <div class="food-price">${pesos(item.price)}</div>
       <div class="food-actions">
@@ -545,100 +555,16 @@ function renderSuggestionsPage() {
     chipsEl.style.display = cats.length ? 'flex' : 'none';
   }
 
-  // ---- canteen filter note (set when "View Menu" is clicked on a canteen) ----
-  const noteEl = document.getElementById('canteen-filter-note');
-  if (noteEl) {
-    const c = activeCanteenFilter ? canteenById(activeCanteenFilter) : null;
-    noteEl.innerHTML = c
-      ? `Showing ${escapeHtml(c.name)} <a href="#" onclick="clearCanteenFilter(); return false;">Show all</a>`
-      : '';
-  }
-
-  // ---- Recommended For You (canteen filter + category chip) ----
+  // ---- All Foods (category chip) ----
   let list = menuItems.slice();
-  if (activeCanteenFilter) list = list.filter(i => i.canteenId === activeCanteenFilter);
   if (activeCategory !== 'all') list = list.filter(i => itemCategory(i) === activeCategory);
   renderFoodGrid('suggestions-grid', list);
 
-  // ---- Popular Foods ----
-  const popular = [...menuItems]
-    .sort((a, b) => Number(b.sold || b.orderCount || 0) - Number(a.sold || a.orderCount || 0))
-    .slice(0, 4);
-  renderFoodGrid('suggest-popular-grid', popular);
-
-  // ---- Based on Your Preferences (favorites + past orders) ----
-  const prefEl = document.getElementById('suggest-pref-grid');
-  if (prefEl) {
-    const picks = preferredItems();
-    if (picks.length === 0) {
-      prefEl.innerHTML = '<p class="empty-note">Add favorites or place an order to see picks that match your taste.</p>';
-    } else {
-      renderFoodGrid('suggest-pref-grid', picks);
-    }
-  }
-
-  renderTopCanteens();
-}
-
-function preferredItems() {
-  const counts = {};
-  const tally = (id) => {
-    const cat = itemCategory(menuItems.find(i => i.id === id));
-    if (cat) counts[cat] = (counts[cat] || 0) + 1;
-  };
-  favorites.forEach(f => tally(f.menuItemId || f.id));
-  orders.forEach(o => (o.items || []).forEach(i => tally(i.menuItemId)));
-
-  const cats = Object.keys(counts);
-  if (cats.length === 0) return [];
-
-  const favIds = new Set(favorites.map(f => f.menuItemId || f.id));
-  return menuItems
-    .filter(i => cats.includes(itemCategory(i)) && !favIds.has(i.id))
-    .sort((a, b) => counts[itemCategory(b)] - counts[itemCategory(a)])
-    .slice(0, 4);
 }
 
 function setCategory(cat) {
   activeCategory = cat || 'all';
   renderSuggestionsPage();
-}
-
-function clearCanteenFilter() {
-  activeCanteenFilter = null;
-  renderSuggestionsPage();
-}
-
-function renderTopCanteens() {
-  const el = document.getElementById('top-canteens-list');
-  if (!el) return;
-
-  if (canteens.length === 0) {
-    el.innerHTML = '<p class="empty-note">No canteens yet.</p>';
-    return;
-  }
-
-  const top = [...canteens]
-    .sort((a, b) => Number(b.rating || 0) - Number(a.rating || 0))
-    .slice(0, 3);
-
-  el.innerHTML = top.map(c => {
-    const img = c.bannerUrl || c.logoUrl;
-    const open = c.status === 'open';
-    const rating = Number(c.rating || 0);
-    const ratingHtml = rating
-      ? `${icon('star', 'ic-fill star')}<b>${rating.toFixed(1)}</b><span>(${Number(c.ratingCount || 0)})</span>`
-      : '<span>No ratings yet</span>';
-    return `
-      <div class="top-canteen" onclick="viewCanteenMenu('${c.id}')">
-        <div class="top-thumb ${img ? '' : 'no-img'}" ${img ? `style="background-image:url('${escapeHtml(img)}')"` : ''}>${img ? '' : icon('store')}</div>
-        <div class="top-info">
-          <div class="top-name">${escapeHtml(c.name || 'Canteen')}</div>
-          <div class="top-rate">${ratingHtml}</div>
-        </div>
-        <span class="mini-pill ${open ? 'open' : 'closed'}">${open ? 'Open' : 'Closed'}</span>
-      </div>`;
-  }).join('');
 }
 
 function renderMySuggestions() {
@@ -666,10 +592,6 @@ function openSuggestionModal() {
   select.innerHTML = canteens.length
     ? canteens.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name || 'Canteen')}</option>`).join('')
     : '<option value="">No canteens available</option>';
-
-  if (activeCanteenFilter && canteens.some(c => c.id === activeCanteenFilter)) {
-    select.value = activeCanteenFilter;
-  }
 
   document.getElementById('suggestion-message').value = '';
   const err = document.getElementById('suggestion-error');
@@ -746,15 +668,20 @@ function openFoodModal(itemId) {
     'style', item.imageUrl ? `background-image:url('${item.imageUrl}')` : ''
   );
   document.getElementById('food-modal-name').textContent = item.name || '';
-  document.getElementById('food-modal-canteen').textContent = canteen ? canteen.name : 'Canteen';
+  const left = Math.max(0, Number(item.stock || 0));
+  const inCart = cartQtyOf(item.id);
+
+  document.getElementById('food-modal-canteen').textContent =
+    (canteen ? canteen.name : 'Canteen') + (left > 0 ? ` • ${left} left` : ' • Out of stock');
   document.getElementById('food-modal-desc').textContent = item.description || 'No description.';
   document.getElementById('food-modal-price').textContent = pesos(item.price);
   document.getElementById('food-modal-qty').textContent = foodModalQty;
 
-  const disabled = (canteen && canteen.status !== 'open') || Number(item.stock || 0) <= 0;
+  const unavailable = (canteen && canteen.status !== 'open') || left <= 0;
+  const maxedOut = !unavailable && inCart >= left;
   const addBtn = document.getElementById('food-modal-add-btn');
-  addBtn.disabled = disabled;
-  addBtn.textContent = disabled ? 'Not available' : 'Add to Cart';
+  addBtn.disabled = unavailable || maxedOut;
+  addBtn.textContent = unavailable ? 'Not available' : (maxedOut ? 'Max already in cart' : 'Add to Cart');
 
   document.getElementById('food-modal-overlay').classList.add('show');
 }
@@ -765,7 +692,26 @@ function closeFoodModal() {
 }
 
 function modalQty(delta) {
-  foodModalQty = Math.max(1, foodModalQty + delta);
+
+  if (!foodModalItem) return;
+
+  const live = menuItems.find(i => i.id === foodModalItem.id) || foodModalItem;
+  const left = Math.max(0, Number(live.stock || 0));
+  const inCart = cartQtyOf(foodModalItem.id);
+  const maxQty = Math.max(1, left - inCart);
+  const next = foodModalQty + delta;
+
+  // can't pick more than what the canteen still has
+  if (delta > 0 && next > maxQty) {
+    showToast(
+      inCart > 0
+        ? `Only ${left} left in stock. You already have ${inCart} in your cart.`
+        : `Only ${left} left in stock.`
+    );
+    return;
+  }
+
+  foodModalQty = Math.max(1, next);
   document.getElementById('food-modal-qty').textContent = foodModalQty;
 }
 
@@ -773,6 +719,27 @@ function addToCartFromModal() {
   if (!foodModalItem) return;
   addToCart(foodModalItem.id, foodModalQty);
   closeFoodModal();
+}
+
+
+/* ============ STOCK HELPERS ============ */
+
+// How many of this food the canteen still has (0 if it's hidden/unavailable).
+function liveStockOf(menuItemId) {
+  const item = menuItems.find(i => i.id === menuItemId);
+  return item ? Math.max(0, Number(item.stock || 0)) : 0;
+}
+
+// How many of this food are already in the student's cart.
+function cartQtyOf(menuItemId) {
+  const line = cart.find(c => (c.menuItemId || c.id) === menuItemId);
+  return line ? Number(line.qty || 0) : 0;
+}
+
+// Cart lines asking for more than the canteen has (only once the menu has loaded).
+function cartStockIssues() {
+  if (!menuItemsLoaded) return [];
+  return cart.filter(i => Number(i.qty || 0) > liveStockOf(i.menuItemId || i.id));
 }
 
 
@@ -785,10 +752,22 @@ async function addToCart(menuItemId, qty, silent) {
 
   const canteen = canteenById(item.canteenId);
   if (canteen && canteen.status !== 'open') { if (!silent) showToast('This canteen is closed right now.'); return false; }
-  if (Number(item.stock || 0) <= 0) { if (!silent) showToast('This item is out of stock.'); return false; }
+  const stock = Math.max(0, Number(item.stock || 0));
+  if (stock <= 0) { if (!silent) showToast('This item is out of stock.'); return false; }
 
   const existing = cart.find(c => c.id === menuItemId);
-  const newQty = (existing ? Number(existing.qty || 0) : 0) + qty;
+  const inCart = existing ? Number(existing.qty || 0) : 0;
+
+  // never let the cart go above the canteen's available stock
+  const remaining = stock - inCart;
+  if (remaining <= 0) {
+    if (!silent) showToast(`You already have all ${stock} available in your cart.`);
+    return false;
+  }
+
+  const addQty = Math.min(qty, remaining);
+  const capped = addQty < qty;
+  const newQty = inCart + addQty;
 
   try {
     await db.collection('students').doc(currentUid).collection('cart').doc(menuItemId).set({
@@ -803,7 +782,13 @@ async function addToCart(menuItemId, qty, silent) {
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     });
 
-    if (!silent) showToast(`Added to cart: ${item.name}`);
+    if (!silent) {
+      showToast(
+        capped
+          ? `Only ${stock} available. Your cart now has ${newQty} of ${item.name}.`
+          : `Added to cart: ${item.name}`
+      );
+    }
     return true;
 
   } catch (err) {
@@ -822,6 +807,15 @@ async function changeCartQty(itemId, delta) {
   if (newQty <= 0) {
     removeFromCart(itemId);
     return;
+  }
+
+  // increasing: can't go above the canteen's available stock
+  if (delta > 0) {
+    const stock = liveStockOf(item.menuItemId || itemId);
+    if (newQty > stock) {
+      showToast(stock <= 0 ? 'This item is out of stock.' : `Only ${stock} left in stock.`);
+      return;
+    }
   }
 
   try {
@@ -889,8 +883,11 @@ function renderCart() {
   document.getElementById('cart-fee-amount').textContent = pesos(fee);
   document.getElementById('cart-total-amount').textContent = pesos(subtotal + fee);
 
+  const stockIssues = cartStockIssues();
+
   const btn = document.getElementById('checkout-btn');
-  btn.disabled = placingOrder || cart.length === 0;
+  btn.disabled = placingOrder || cart.length === 0 || stockIssues.length > 0;
+  btn.title = stockIssues.length ? 'Some items are more than what the canteen has in stock' : '';
   btn.innerHTML = placingOrder ? 'Placing order...' : `Proceed to Checkout ${icon('arrow')}`;
 
   document.getElementById('cart-clear-btn').hidden = cart.length === 0;
@@ -898,7 +895,7 @@ function renderCart() {
   const canteenCards = document.getElementById('cart-canteen-cards');
 
   if (cart.length === 0) {
-    el.innerHTML = '<p class="empty-note">Your cart is empty. Pick something from Suggestions to get started.</p>';
+    el.innerHTML = '<p class="empty-note">Your cart is empty. Pick something from the canteens to get started.</p>';
     canteenCards.innerHTML = '';
     return;
   }
@@ -913,7 +910,13 @@ function renderCart() {
 
   const popular = popularIds();
 
-  el.innerHTML = [...groups.entries()].map(([canteenId, items]) => {
+  const stockNotice = stockIssues.length
+    ? `<div style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:rgba(239,68,68,.12);color:#ef4444;font-size:13px;font-weight:600;">
+         Some items are more than what the canteen has in stock. Lower the quantity or remove them to check out.
+       </div>`
+    : '';
+
+  el.innerHTML = stockNotice + [...groups.entries()].map(([canteenId, items]) => {
     const canteen = canteenById(canteenId);
     const name = canteen ? canteen.name : (items[0].canteenName || 'Canteen');
     const open = canteen && canteen.status === 'open';
@@ -923,6 +926,15 @@ function renderCart() {
       const desc = live && live.description ? live.description : '';
       const lineTotal = Number(item.price || 0) * Number(item.qty || 0);
 
+      // stock status for this line
+      const stockLeft = live ? Math.max(0, Number(live.stock || 0)) : 0;
+      const stockKnown = menuItemsLoaded;
+      const tooMany = stockKnown && Number(item.qty || 0) > stockLeft;
+      const atMax = stockKnown && Number(item.qty || 0) >= stockLeft;
+      const stockTag = tooMany
+        ? `<span class="cart-tag" style="color:#ef4444;">${!live ? 'Not available' : (stockLeft <= 0 ? 'Out of stock' : `Only ${stockLeft} left`)}</span>`
+        : ((stockKnown && stockLeft <= LOW_STOCK_NOTE) ? `<span class="cart-tag">Only ${stockLeft} left</span>` : '');
+
       return `
         <div class="cart-row">
           <div ${foodThumbAttrs(item.imageUrl || (live && live.imageUrl), item.id, 'cart-thumb')}></div>
@@ -931,13 +943,14 @@ function renderCart() {
             ${desc ? `<div class="cart-desc">${escapeHtml(desc)}</div>` : ''}
             <div class="cart-tags">
               ${popular.has(item.id) ? '<span class="cart-tag">Popular</span>' : ''}
+              ${stockTag}
               <span class="cart-unit">${pesosShort(item.price)}</span>
             </div>
           </div>
           <div class="qty-control">
             <button type="button" aria-label="Decrease quantity" onclick="changeCartQty('${item.id}', -1)">−</button>
             <span>${item.qty}</span>
-            <button type="button" aria-label="Increase quantity" onclick="changeCartQty('${item.id}', 1)">+</button>
+            <button type="button" aria-label="Increase quantity" ${atMax ? 'disabled title="No more stock available"' : ''} onclick="changeCartQty('${item.id}', 1)">+</button>
           </div>
           <div class="cart-subtotal">${pesos(lineTotal)}</div>
           <button class="cart-remove" aria-label="Remove ${escapeHtml(item.name)}" onclick="removeFromCart('${item.id}')">${icon('trash')}</button>
@@ -952,7 +965,7 @@ function renderCart() {
             <div class="cart-canteen-name">${escapeHtml(name)}${canteen ? `<span class="mini-pill ${open ? 'open' : 'closed'}">${open ? 'Open' : 'Closed'}</span>` : ''}</div>
             ${canteen && canteen.location ? `<div class="cart-canteen-loc">${icon('pin')}<span>${escapeHtml(canteen.location)}</span></div>` : ''}
           </div>
-          <a href="#" class="view-all" onclick="showView('suggestions-view', document.querySelector('[data-view=suggestions-view]')); return false;">${icon('swap')}Change Canteen</a>
+          <a href="#" class="view-all" onclick="openCanteens(); return false;">${icon('swap')}Change Canteen</a>
         </div>
         ${rows}
       </div>`;
@@ -981,6 +994,29 @@ async function checkout() {
   btn.textContent = 'Placing order...';
 
   try {
+
+    // Re-check the canteen's REAL stock right now (not the cached copy)
+    // before creating any order, so nothing is placed for more than is left.
+    const problems = [];
+
+    await Promise.all(cart.map(async (i) => {
+      const id = i.menuItemId || i.id;
+      const snap = await db.collection('menuItems').doc(id).get();
+      const data = snap.exists ? snap.data() : null;
+      const stock = data && data.available !== false ? Math.max(0, Number(data.stock || 0)) : 0;
+      if (Number(i.qty || 0) > stock) {
+        problems.push(
+          !data || data.available === false ? `${i.name} is not available`
+          : stock <= 0 ? `${i.name} is out of stock`
+          : `${i.name} has only ${stock} left`
+        );
+      }
+    }));
+
+    if (problems.length) {
+      showToast(`Can't place the order: ${problems.join('; ')}. Please update your cart.`);
+      return;
+    }
 
     // Group cart items by canteen — one order per canteen.
     const groups = {};
@@ -1200,7 +1236,6 @@ function renderOrderCard(o) {
         </div>
         ${statusBlock}
         <div class="ord-actions">
-          <button type="button" class="btn-outline btn-sm" onclick="event.stopPropagation(); selectOrder('${o.id}', true)">View Details ${icon('arrow')}</button>
           ${canReorder ? `<button type="button" class="btn-outline btn-sm" onclick="event.stopPropagation(); reorderOrder('${o.id}')">${icon('refresh')}Reorder</button>` : ''}
         </div>
       </div>
@@ -1255,7 +1290,6 @@ function renderOrderDetail(o) {
     ${progress}
 
     <div class="od-actions">
-      <button type="button" class="btn-outline" onclick="openOrderModal('${o.id}')">View Full Order Details ${icon('arrow')}</button>
       ${CANCELABLE_STATUSES.includes(o.status) ? `<button type="button" class="btn-outline danger" onclick="cancelOrder('${o.id}')">Cancel Order</button>` : ''}
     </div>`;
 }
@@ -1440,23 +1474,8 @@ function notifMeta(n) {
 }
 
 function renderNotifPreview() {
-  const el = document.getElementById('notif-preview-list');
-  if (!el) return;
-
+  // the Dashboard no longer has a notifications preview; only the sidebar badge is kept up to date
   updateSideBadge('notif-badge', notifications.filter(n => !n.read).length);
-
-  if (notifications.length === 0) {
-    el.innerHTML = '<li class="empty-note">No notifications yet.</li>';
-    return;
-  }
-
-  el.innerHTML = notifications.slice(0, 3).map(n => `
-    <li>
-      <span class="notif-dot ${n.read ? 'read' : ''}"></span>
-      <span class="notif-msg">${escapeHtml(n.message)}</span>
-      <em class="notif-time">${timeAgo(n.createdAt)}</em>
-    </li>
-  `).join('');
 }
 
 function renderNotifFull() {
@@ -1954,14 +1973,29 @@ function sendSupportMessage(event) {
 
 /* ============ LOGOUT ============ */
 
+// Clicking Logout (sidebar or Settings) only opens the confirmation; the sign-out happens on confirm.
 document.getElementById('logout-link').addEventListener('click', (e) => {
   e.preventDefault();
+  document.getElementById('logoutModal').classList.add('show');
+});
+
+function closeLogoutModal() {
+  document.getElementById('logoutModal').classList.remove('show');
+}
+
+function confirmLogout() {
+  const btn = document.getElementById('logout-confirm-btn');
+  if (btn) btn.disabled = true;
 
   unsubList.forEach(u => u && u());
 
   auth.signOut()
     .then(() => window.location.href = HOME_PATH)
     .catch(() => window.location.href = HOME_PATH);
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeLogoutModal();
 });
 
 

@@ -16,6 +16,7 @@ const auth = firebase.auth();
 const db = firebase.firestore();
 
 const LOW_STOCK_THRESHOLD = 5;
+const DEFAULT_HOURS_TIME = '5:30 AM - 5:00 PM';
 
 const WEEK_DAYS = [
   ['monday', 'Monday'],
@@ -121,8 +122,6 @@ auth.onAuthStateChanged(async (user) => {
       contact: '',
 
       logoUrl: '',
-
-      bannerUrl: '',
 
       operatingHours: buildDefaultOperatingHours(),
 
@@ -267,8 +266,11 @@ function buildDefaultOperatingHours() {
 
   const hours = {};
 
+  // Default: 5:30 AM - 5:00 PM, Monday to Friday (Sat/Sun closed).
+  // The owner can change any day's time or Open/Closed pill in Canteen Profile.
   WEEK_DAYS.forEach(([key]) => {
-    hours[key] = { enabled: false, time: '' };
+    const weekday = key !== 'saturday' && key !== 'sunday';
+    hours[key] = { enabled: weekday, time: weekday ? DEFAULT_HOURS_TIME : '' };
   });
 
   return hours;
@@ -309,9 +311,36 @@ function applyProfileToUI(data, user) {
 
   setAvatarPreview(data.logoUrl || '');
 
-  setBannerPreview(data.bannerUrl || '');
+  // Only a brand-new profile (no operatingHours saved yet) gets the starting
+  // default. Anything the owner saved or cleared is never overwritten.
+  let hoursData = data.operatingHours;
 
-  renderOperatingHours(data.operatingHours || buildDefaultOperatingHours());
+  if (!hoursData) {
+
+    hoursData = buildDefaultOperatingHours();
+
+    if (currentUid) {
+      db.collection('canteens').doc(currentUid)
+        .update({ operatingHours: hoursData })
+        .catch(err => console.error(err));
+    }
+  }
+
+  // Older saves could have times typed but every day switched off. In that
+  // case, days that have a valid time are treated as on. Once at least one
+  // day is on, the owner's pills are respected exactly as saved.
+  if (hoursData && !Object.values(hoursData).some(d => d && d.enabled)) {
+    const fixed = {};
+    WEEK_DAYS.forEach(([key]) => {
+      const d = hoursData[key] || { enabled: false, time: '' };
+      fixed[key] = { enabled: !!parseTimeRange(d.time), time: d.time || '' };
+    });
+    hoursData = fixed;
+  }
+
+  data = { ...data, operatingHours: hoursData };
+
+  renderOperatingHours(hoursData);
 
 
   const isOpen = data.status === 'open';
@@ -330,6 +359,11 @@ function applyProfileToUI(data, user) {
 
 
   updateStatusPill(isOpen);
+
+  // remember the hours + status so the auto open/close scheduler can use them
+  scheduleHours = data.operatingHours || buildDefaultOperatingHours();
+  scheduleStatusOpen = isOpen;
+  startAutoSchedule();
 }
 
 
@@ -359,7 +393,7 @@ function updateStatusPill(isOpen) {
 }
 
 
-/* ============ AVATAR / BANNER PREVIEWS ============ */
+/* ============ AVATAR PREVIEW ============ */
 
 function setAvatarPreview(url) {
 
@@ -369,33 +403,6 @@ function setAvatarPreview(url) {
 
   const removeBtn =
     document.getElementById('avatar-remove-btn');
-
-  if (url) {
-
-    el.style.backgroundImage = `url('${escapeHtml(url)}')`;
-
-    el.classList.add('has-image');
-
-    if (removeBtn) removeBtn.style.display = '';
-
-  } else {
-
-    el.style.backgroundImage = '';
-
-    el.classList.remove('has-image');
-
-    if (removeBtn) removeBtn.style.display = 'none';
-  }
-}
-
-function setBannerPreview(url) {
-
-  const el = document.getElementById('profile-banner');
-
-  if (!el) return;
-
-  const removeBtn =
-    document.getElementById('banner-remove-btn');
 
   if (url) {
 
@@ -437,31 +444,6 @@ async function removeAvatar() {
     console.error(err);
 
     showToast('Could not remove the profile picture.');
-  }
-}
-
-async function removeBanner() {
-
-  if (!confirm('Remove your canteen banner?')) {
-    return;
-  }
-
-  setBannerPreview('');
-
-  try {
-
-    await db.collection('canteens').doc(currentUid).update({
-      bannerUrl: '',
-      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
-
-    showToast('Banner removed.');
-
-  } catch (err) {
-
-    console.error(err);
-
-    showToast('Could not remove the banner.');
   }
 }
 
@@ -512,63 +494,6 @@ async function handleAvatarUpload(event) {
         console.error(err);
 
         showToast('Could not save the profile picture.');
-      }
-    },
-    () => {
-      showToast('Could not process this image. Try a different file.');
-    }
-  );
-
-  event.target.value = '';
-}
-
-async function handleBannerUpload(event) {
-
-  const file =
-    event.target.files &&
-    event.target.files[0];
-
-  if (!file) return;
-
-  const isImage =
-    file.type === 'image/png' ||
-    file.type === 'image/jpeg';
-
-  if (!isImage) {
-    showToast('Only PNG or JPG images are accepted.');
-    event.target.value = '';
-    return;
-  }
-
-  const maxSizeBytes = 5 * 1024 * 1024;
-
-  if (file.size > maxSizeBytes) {
-    showToast('Image is too large. Maximum size is 5MB.');
-    event.target.value = '';
-    return;
-  }
-
-  resizeImageFile(
-    file,
-    800,
-    async (dataUrl) => {
-
-      setBannerPreview(dataUrl);
-
-      try {
-
-        await db.collection('canteens').doc(currentUid).update({
-          bannerUrl: dataUrl,
-          updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-        });
-
-        showToast('Banner updated.');
-
-      } catch (err) {
-
-        console.error(err);
-
-        showToast('Could not save the banner.');
       }
     },
     () => {
@@ -648,17 +573,81 @@ function renderOperatingHours(hours) {
             id="hours-${key}-time"
             placeholder="e.g. 7:00 AM - 5:00 PM"
             value="${escapeHtml(day.time || '')}"
+            data-was-empty="${day.time ? '0' : '1'}"
+            oninput="onHoursTimeInput('${key}')"
+            onchange="saveOperatingHours()"
           >
           <button
             type="button"
-            class="hours-toggle-pill ${day.enabled ? 'open' : 'closed'}"
+            class="hours-toggle-pill closed"
             id="hours-${key}-toggle"
+            data-on="${day.enabled ? '1' : '0'}"
             onclick="toggleDayOpen('${key}')"
-          >${day.enabled ? 'Open' : 'Closed'}</button>
+            title="Click to turn this day on or off"
+          ></button>
         </div>
       `;
 
     }).join('');
+
+  refreshHoursPills();
+}
+
+// The pill of each day means:
+//   Day off     -> the canteen stays closed that whole day
+//   Scheduled   -> the canteen opens on that day at the time typed
+// Today's row shows what is happening right now: "Open now" / "Closed".
+function refreshHoursPills() {
+
+  const keys = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  const todayKey = keys[new Date().getDay()];
+  const openNow = scheduledOpenNow(collectOperatingHours(), new Date()) === true;
+
+  WEEK_DAYS.forEach(([key]) => {
+
+    const btn = document.getElementById(`hours-${key}-toggle`);
+
+    if (!btn) return;
+
+    const on = btn.dataset.on === '1';
+
+    let text;
+    let green;
+
+    if (!on) {
+      text = 'Day off';
+      green = false;
+    } else if (key === todayKey) {
+      text = openNow ? 'Open now' : 'Closed';
+      green = openNow;
+    } else {
+      text = 'Scheduled';
+      green = false;
+    }
+
+    btn.textContent = text;
+    btn.classList.toggle('open', green);
+    btn.classList.toggle('closed', !green && !on || (!green && key === todayKey));
+    btn.classList.toggle('scheduled', on && key !== todayKey);
+  });
+}
+
+// Typing a valid time into a day that had none turns that day on.
+// After that, the pill is fully under the owner's control.
+function onHoursTimeInput(key) {
+
+  const input = document.getElementById(`hours-${key}-time`);
+  const btn = document.getElementById(`hours-${key}-toggle`);
+
+  if (!input || !btn) return;
+
+  if (input.dataset.wasEmpty === '1' && parseTimeRange(input.value)) {
+    btn.dataset.on = '1';
+  }
+
+  input.dataset.wasEmpty = input.value.trim() ? '0' : '1';
+
+  refreshHoursPills();
 }
 
 function toggleDayOpen(key) {
@@ -667,12 +656,51 @@ function toggleDayOpen(key) {
 
   if (!btn) return;
 
-  const nowOpen = btn.classList.contains('closed');
+  btn.dataset.on = btn.dataset.on === '1' ? '0' : '1';
 
-  btn.classList.toggle('open', nowOpen);
-  btn.classList.toggle('closed', !nowOpen);
+  refreshHoursPills();
 
-  btn.textContent = nowOpen ? 'Open' : 'Closed';
+  saveOperatingHours();
+}
+
+// Operating hours save by themselves as soon as the owner finishes editing a
+// time (leaves the field / presses Enter) or switches a day on/off.
+// Nothing is fixed: whatever the owner types is what gets saved.
+async function saveOperatingHours() {
+
+  if (!currentUid) return;
+
+  const hours = collectOperatingHours();
+
+  const bad = WEEK_DAYS.find(([key]) => {
+    const t = hours[key].time;
+    return t && !parseTimeRange(t);
+  });
+
+  if (bad) {
+    showToast(`${bad[1]}: use a format like 6:00 AM - 5:00 PM.`);
+    return;
+  }
+
+  try {
+
+    await db.collection('canteens').doc(currentUid).update({
+      operatingHours: hours,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+
+    scheduleHours = hours;
+    lastScheduledOpen = null;
+    checkAutoSchedule();
+
+    showToast('Operating hours saved.');
+
+  } catch (err) {
+
+    console.error(err);
+
+    showToast('Could not save the operating hours (' + (err.code || err.message || 'error') + ').');
+  }
 }
 
 function collectOperatingHours() {
@@ -685,12 +713,161 @@ function collectOperatingHours() {
     const toggleBtn = document.getElementById(`hours-${key}-toggle`);
 
     hours[key] = {
-      enabled: !!(toggleBtn && toggleBtn.classList.contains('open')),
+      enabled: !!(toggleBtn && toggleBtn.dataset.on === '1'),
       time: timeInput ? timeInput.value.trim() : ''
     };
   });
 
   return hours;
+}
+
+
+/* ============ AUTO OPEN / CLOSE (by operating hours) ============
+   Reads today's row in Operating Hours (e.g. "6:00 AM - 5:00 PM") and
+   switches the canteen to Open at the start time and Closed at the end time.
+   - Runs every 30 seconds while the dashboard is open.
+   - It only acts when the schedule CHANGES (or on load / after saving hours),
+     so the owner can still flip the toggle manually and it stays that way
+     until the next opening/closing time.
+   - Accepted time formats: "6:00 AM - 5:00 PM", "6AM-5PM", "06:00 - 17:00",
+     "6:00 AM to 5:00 PM". Overnight ranges (10 PM - 2 AM) also work. */
+
+let scheduleHours = null;
+let scheduleStatusOpen = false;
+let lastScheduledOpen = null;
+let scheduleTimer = null;
+
+function parseClock(str) {
+
+  const m = String(str).trim().match(/^(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?m?\.?$/i);
+
+  if (!m) return null;
+
+  let h = Number(m[1]);
+  const min = Number(m[2] || 0);
+  const mer = m[3] ? m[3].toLowerCase() : null;
+
+  if (min > 59) return null;
+
+  if (mer) {
+    if (h < 1 || h > 12) return null;
+    if (mer === 'p' && h !== 12) h += 12;
+    if (mer === 'a' && h === 12) h = 0;
+  } else if (h > 23) {
+    return null;
+  }
+
+  return h * 60 + min;
+}
+
+function parseTimeRange(text) {
+
+  const parts = String(text || '').split(/\s*(?:-|–|—|to)\s*/i);
+
+  if (parts.length !== 2) return null;
+
+  const start = parseClock(parts[0]);
+  const end = parseClock(parts[1]);
+
+  if (start === null || end === null || start === end) return null;
+
+  return { start, end };
+}
+
+// true / false = what the schedule says right now, null = no usable schedule
+function scheduledOpenNow(hours, now) {
+
+  if (!hours) return null;
+
+  const keys = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  const today = hours[keys[now.getDay()]];
+  const yesterday = hours[keys[(now.getDay() + 6) % 7]];
+  const mins = now.getHours() * 60 + now.getMinutes();
+
+  // today's own window
+  if (today && today.enabled) {
+    const r = parseTimeRange(today.time);
+    if (r) {
+      if (r.start < r.end) {
+        if (mins >= r.start && mins < r.end) return true;
+      } else if (mins >= r.start) {
+        return true; // overnight: late-night part
+      }
+    }
+  }
+
+  // an overnight window from yesterday that runs past midnight
+  if (yesterday && yesterday.enabled) {
+    const r = parseTimeRange(yesterday.time);
+    if (r && r.start > r.end && mins < r.end) return true;
+  }
+
+  // has a valid schedule for today but we're outside it, or day is marked Closed
+  return false;
+}
+
+// true once the owner has typed any hours at all. A canteen that never set
+// hours is left alone (manual toggle only); once hours exist, they decide
+// the status, even when every day is Closed (then the canteen stays Closed).
+function hasAnySchedule(hours) {
+  return !!hours && Object.values(hours).some(d => d && String(d.time || '').trim());
+}
+
+async function checkAutoSchedule() {
+
+  refreshHoursPills();
+
+  if (!currentUid || !hasAnySchedule(scheduleHours)) return;
+
+  const shouldBeOpen = scheduledOpenNow(scheduleHours, new Date());
+
+  if (shouldBeOpen === null) return;
+
+  // only act when the schedule changes, or on the first check after load/save
+  const changed = lastScheduledOpen === null || lastScheduledOpen !== shouldBeOpen;
+
+  lastScheduledOpen = shouldBeOpen;
+
+  if (!changed || shouldBeOpen === scheduleStatusOpen) return;
+
+  try {
+
+    await db.collection('canteens').doc(currentUid).update({
+      status: shouldBeOpen ? 'open' : 'closed',
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+
+    scheduleStatusOpen = shouldBeOpen;
+
+    const toggle = document.getElementById('profile-status-toggle');
+    const label = document.getElementById('profile-status-label');
+
+    if (toggle) toggle.checked = shouldBeOpen;
+    if (label) label.textContent = shouldBeOpen ? 'Open' : 'Closed';
+
+    updateStatusPill(shouldBeOpen);
+
+    showToast(shouldBeOpen
+      ? 'Operating hours: your canteen is now open.'
+      : 'Operating hours: your canteen is now closed.');
+
+  } catch (err) {
+
+    console.error(err);
+
+    lastScheduledOpen = null; // retry on the next tick
+  }
+}
+
+function startAutoSchedule() {
+
+  lastScheduledOpen = null;
+
+  checkAutoSchedule();
+
+  if (!scheduleTimer) {
+    scheduleTimer = setInterval(checkAutoSchedule, 30000);
+  }
 }
 
 
@@ -723,6 +900,8 @@ async function onStatusToggle(checkbox) {
 
 
     updateStatusPill(checkbox.checked);
+
+    scheduleStatusOpen = checkbox.checked;
 
 
     showToast(
@@ -850,6 +1029,12 @@ async function saveProfile(event) {
     ).textContent = name;
 
 
+    // hours may have changed: re-sync the open/closed state right away
+    scheduleHours = collectOperatingHours();
+    lastScheduledOpen = null;
+    checkAutoSchedule();
+
+
     showToast(
       'Canteen profile saved!'
     );
@@ -860,7 +1045,7 @@ async function saveProfile(event) {
 
     showFormError(
       errorEl,
-      'Could not save the profile. Please try again.'
+      'Could not save the profile (' + (err.code || err.message || 'error') + ').'
     );
 
   } finally {
@@ -905,6 +1090,9 @@ function listenToMenuItems(uid) {
           renderMenuTable();
 
           renderStats();
+
+          // stock changed, so refresh the "not enough stock" warnings on orders
+          renderOrders();
         },
 
         (err) => {
@@ -1010,9 +1198,18 @@ function orderCardHtml(o, withActions) {
   const next = NEXT_STATUS[o.status];
   const canCancel = ACTIVE_STATUSES.includes(o.status);
 
+  // not enough stock for this order? warn and block "Accept"
+  const shortages = withActions ? orderShortages(o) : [];
+  const stockWarn = shortages.length ? `
+      <div class="ord-stock-warn" style="margin:8px 0;padding:8px 10px;border-radius:8px;background:rgba(239,68,68,.12);color:#ef4444;font-size:12.5px;font-weight:600;">
+        Not enough stock: ${escapeHtml(shortageMessage(shortages))}.
+      </div>` : '';
+  const blockAccept = shortages.length > 0;
+
   const actions = withActions && (next || canCancel) ? `
+    ${stockWarn}
     <div class="ord-actions">
-      ${next ? `<button type="button" class="btn btn-green btn-sm" onclick="updateOrderStatus('${o.id}', '${next.to}')">${next.label}</button>` : ''}
+      ${next ? `<button type="button" class="btn btn-green btn-sm" ${blockAccept ? 'disabled title="Not enough stock to accept this order"' : ''} onclick="updateOrderStatus('${o.id}', '${next.to}')">${next.label}</button>` : ''}
       ${canCancel ? `<button type="button" class="btn btn-danger btn-sm" onclick="cancelOrder('${o.id}')">Cancel</button>` : ''}
     </div>` : '';
 
@@ -1098,7 +1295,219 @@ function renderRecentOrders() {
     : '<div class="empty-state"><svg><use href="#i-inbox"></use></svg>No orders yet.</div>';
 }
 
+/* ============ STOCK HANDLING FOR ORDERS ============
+   - Accepting an order (pending/confirmed -> preparing) re-checks the live
+     stock inside a Firestore transaction. If any item doesn't have enough
+     stock, the order is NOT accepted and nothing is deducted.
+   - If there is enough, the stock is deducted and the order is flagged
+     `stockDeducted: true` in the same transaction.
+   - Cancelling an order that already had its stock deducted puts the stock
+     back (and re-enables an item that was auto-disabled at 0 stock).
+   - If the student checkout already deducts stock, it should set
+     `stockDeducted: true` on the order so it is never deducted twice. */
+
+// Combine an order's items into one line per menu item.
+function orderStockLines(o) {
+
+  const lines = {};
+
+  (o.items || []).forEach(i => {
+
+    let menuId = i.menuItemId;
+
+    // older orders may not have menuItemId, so fall back to matching by name
+    if (!menuId) {
+      const match = menuItems.find(m =>
+        (m.name || '').trim().toLowerCase() === String(i.name || '').trim().toLowerCase()
+      );
+      menuId = match ? match.id : null;
+    }
+
+    if (!menuId) return;
+
+    if (!lines[menuId]) lines[menuId] = { id: menuId, name: i.name || 'Item', qty: 0 };
+
+    lines[menuId].qty += Number(i.qty || 0);
+  });
+
+  return Object.values(lines);
+}
+
+// Quick check using the menu already loaded in the browser (for the order card).
+function orderShortages(o) {
+
+  if (o.stockDeducted === true) return [];
+  if (o.status !== 'pending' && o.status !== 'confirmed') return [];
+
+  return orderStockLines(o).reduce((list, l) => {
+    const item = menuItems.find(m => m.id === l.id);
+    const left = item ? Math.max(0, Number(item.stock || 0)) : 0;
+    if (l.qty > left) list.push({ name: l.name, left, wanted: l.qty });
+    return list;
+  }, []);
+}
+
+function shortageMessage(shortages) {
+  return shortages.map(s =>
+    s.left <= 0
+      ? `${s.name} is out of stock`
+      : `${s.name} has only ${s.left} left (ordered ${s.wanted})`
+  ).join('; ');
+}
+
+async function acceptOrderWithStock(orderId) {
+
+  const orderRef = db.collection('orders').doc(orderId);
+  const localOrder = orders.find(o => o.id === orderId);
+  const lines = localOrder ? orderStockLines(localOrder) : [];
+
+  try {
+
+    await db.runTransaction(async (tx) => {
+
+      // ---- all reads first ----
+      const orderSnap = await tx.get(orderRef);
+
+      if (!orderSnap.exists) {
+        const e = new Error('missing'); e.kind = 'missing'; throw e;
+      }
+
+      const fresh = orderSnap.data();
+
+      if (fresh.status !== 'pending' && fresh.status !== 'confirmed') {
+        const e = new Error('changed'); e.kind = 'changed'; throw e;
+      }
+
+      const mustDeduct = fresh.stockDeducted !== true;
+      const refs = mustDeduct ? lines.map(l => db.collection('menuItems').doc(l.id)) : [];
+      const snaps = await Promise.all(refs.map(r => tx.get(r)));
+
+      // ---- check stock ----
+      const shortages = [];
+
+      lines.forEach((l, idx) => {
+        if (!mustDeduct) return;
+        const data = snaps[idx].exists ? snaps[idx].data() : null;
+        const left = data ? Math.max(0, Number(data.stock || 0)) : 0;
+        if (l.qty > left) shortages.push({ name: l.name, left, wanted: l.qty });
+      });
+
+      if (shortages.length) {
+        const e = new Error('stock'); e.kind = 'stock'; e.shortages = shortages; throw e;
+      }
+
+      // ---- all writes ----
+      const now = firebase.firestore.FieldValue.serverTimestamp();
+
+      lines.forEach((l, idx) => {
+        if (!mustDeduct) return;
+        const data = snaps[idx].data();
+        const newStock = Number(data.stock || 0) - l.qty;
+        tx.update(refs[idx], {
+          stock: newStock,
+          available: newStock <= 0 ? false : data.available !== false,
+          updatedAt: now
+        });
+      });
+
+      tx.update(orderRef, {
+        status: 'preparing',
+        stockDeducted: true,
+        updatedAt: now
+      });
+    });
+
+    showToast('Order accepted. Stock updated.');
+
+  } catch (err) {
+
+    if (err && err.kind === 'stock') {
+      showToast('Cannot accept: ' + shortageMessage(err.shortages) + '.');
+    } else if (err && err.kind === 'changed') {
+      showToast('This order was already updated (the student may have cancelled it).');
+    } else if (err && err.kind === 'missing') {
+      showToast('This order no longer exists.');
+    } else {
+      console.error(err);
+      showToast('Could not accept the order. Please try again.');
+    }
+  }
+}
+
+async function cancelOrderWithStock(orderId) {
+
+  const orderRef = db.collection('orders').doc(orderId);
+  const localOrder = orders.find(o => o.id === orderId);
+  const lines = localOrder ? orderStockLines(localOrder) : [];
+
+  try {
+
+    await db.runTransaction(async (tx) => {
+
+      // ---- all reads first ----
+      const orderSnap = await tx.get(orderRef);
+
+      if (!orderSnap.exists) {
+        const e = new Error('missing'); e.kind = 'missing'; throw e;
+      }
+
+      const fresh = orderSnap.data();
+
+      if (!ACTIVE_STATUSES.includes(fresh.status)) {
+        const e = new Error('changed'); e.kind = 'changed'; throw e;
+      }
+
+      const mustRestore = fresh.stockDeducted === true;
+      const refs = mustRestore ? lines.map(l => db.collection('menuItems').doc(l.id)) : [];
+      const snaps = await Promise.all(refs.map(r => tx.get(r)));
+
+      // ---- all writes ----
+      const now = firebase.firestore.FieldValue.serverTimestamp();
+
+      lines.forEach((l, idx) => {
+        if (!mustRestore || !snaps[idx].exists) return;
+        const data = snaps[idx].data();
+        const oldStock = Number(data.stock || 0);
+        const update = { stock: oldStock + l.qty, updatedAt: now };
+        // it was auto-disabled when it hit 0, so bring it back
+        if (oldStock <= 0 && l.qty > 0) update.available = true;
+        tx.update(refs[idx], update);
+      });
+
+      const orderUpdate = {
+        status: 'cancelled',
+        cancelledBy: 'canteen',
+        updatedAt: now
+      };
+      if (mustRestore) orderUpdate.stockDeducted = false;
+
+      tx.update(orderRef, orderUpdate);
+    });
+
+    showToast('Order cancelled.');
+
+  } catch (err) {
+
+    if (err && err.kind === 'changed') {
+      showToast('This order was already updated.');
+    } else if (err && err.kind === 'missing') {
+      showToast('This order no longer exists.');
+    } else {
+      console.error(err);
+      showToast('Could not cancel the order. Please try again.');
+    }
+  }
+}
+
 async function updateOrderStatus(orderId, status, extra) {
+
+  // Accepting an order goes through the stock check
+  if (status === 'preparing') {
+    const current = orders.find(o => o.id === orderId);
+    if (!current || current.status === 'pending' || current.status === 'confirmed') {
+      return acceptOrderWithStock(orderId);
+    }
+  }
 
   try {
     await db.collection('orders').doc(orderId).update({
@@ -1117,7 +1526,7 @@ async function cancelOrder(orderId) {
 
   if (!confirm('Cancel this order?')) return;
 
-  await updateOrderStatus(orderId, 'cancelled', { cancelledBy: 'canteen' });
+  await cancelOrderWithStock(orderId);
 }
 
 
@@ -1782,14 +2191,6 @@ function renderMenuTable() {
 
           <td>
             <div class="item-card-actions">
-
-              <button
-                class="icon-btn"
-                title="View"
-                onclick='openFoodModal(${JSON.stringify(item).replace(/'/g, "&apos;")}, "view")'
-              >
-                <svg><use href="#i-eye"></use></svg>
-              </button>
 
               <button
                 class="icon-btn"
@@ -2619,7 +3020,7 @@ function showToast(message) {
 }
 
 
-/* ============ THEME (light / dark) ============ */
+
 
 function applyTheme(theme) {
   document.body.dataset.theme = theme;
